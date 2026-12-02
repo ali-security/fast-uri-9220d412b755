@@ -1,6 +1,6 @@
 'use strict'
 
-const { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, escapePreservingEscapes, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require('./lib/utils')
+const { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, escapeFirstSegmentColon, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, escapePreservingEscapes, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require('./lib/utils')
 const { SCHEMES, getSchemeHandler } = require('./lib/schemes')
 
 const VALID_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*$/u
@@ -215,12 +215,24 @@ function serialize (cmpts, opts) {
   // perform scheme specific serialization
   if (schemeHandler && schemeHandler.serialize) schemeHandler.serialize(component, options)
 
+  const hasAuthority = component.userinfo !== undefined || component.host !== undefined || component.port !== undefined
+  // A reference serialized without a scheme (a relative reference, or a suffix
+  // reference whose scheme is omitted) and without an authority.
+  const schemelessReference = (component.scheme === undefined || options.reference === 'suffix') && !hasAuthority
+
   if (component.path !== undefined) {
     if (!options.skipEscape) {
       component.path = escapePreservingEscapes(component.path)
 
       if (component.scheme !== undefined) {
         component.path = component.path.split('%3A').join(':')
+
+        // A suffix reference does not emit its scheme, so without an authority
+        // it is path-noscheme: a bare ':' in its first path segment would
+        // reparse as a scheme (RFC 3986 3.3/4.2). Keep that colon escaped.
+        if (options.reference === 'suffix' && !hasAuthority) {
+          component.path = escapeFirstSegmentColon(component.path)
+        }
       }
     } else {
       component.path = normalizePercentEncoding(component.path)
@@ -252,9 +264,17 @@ function serialize (cmpts, opts) {
       // A relative-path reference keeps its unresolvable leading ".." segments
       // and must never become root-relative (RFC 3986 section 5.2.4 applies to
       // merged target paths, not to the reference itself).
-      s = (component.scheme === undefined || options.reference === 'suffix') && authority === undefined && s[0] !== '/'
+      s = schemelessReference && s[0] !== '/'
         ? removeDotSegmentsRelative(s)
         : removeDotSegments(s)
+    }
+
+    // Dot-segment removal can expose a colon that was not originally in the
+    // first segment, and skipEscape (resolve()) or a skipped dot-segment
+    // removal (absolutePath) can leave one in place. Reapply path-noscheme
+    // encoding so the serialized reference cannot be reparsed as a URI scheme.
+    if (schemelessReference) {
+      s = escapeFirstSegmentColon(s)
     }
 
     if (
