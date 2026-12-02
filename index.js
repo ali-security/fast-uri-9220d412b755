@@ -32,9 +32,9 @@ function normalize (uri, options) {
  */
 function resolve (baseURI, relativeURI, options) {
   const schemelessOptions = options ? Object.assign({ scheme: 'null' }, options) : { scheme: 'null' }
-  const { parsed: baseParsed, malformedAuthorityOrPort: baseMalformed } = parseWithStatus(baseURI, schemelessOptions)
-  const { parsed: relativeParsed, malformedAuthorityOrPort: relativeMalformed } = parseWithStatus(relativeURI, schemelessOptions)
-  if (baseMalformed || relativeMalformed) {
+  const { parsed: baseParsed, malformedAuthorityOrPort: baseMalformed, malformedHost: baseMalformedHost } = parseWithStatus(baseURI, schemelessOptions)
+  const { parsed: relativeParsed, malformedAuthorityOrPort: relativeMalformed, malformedHost: relativeMalformedHost } = parseWithStatus(relativeURI, schemelessOptions)
+  if (baseMalformed || relativeMalformed || baseMalformedHost || relativeMalformedHost) {
     throw new Error(baseParsed.error || relativeParsed.error || 'URI is malformed.')
   }
   const resolved = resolveComponent(baseParsed, relativeParsed, schemelessOptions, true)
@@ -482,7 +482,10 @@ function parseWithStatus (uri, opts) {
         // could not reject them for domain-host schemes. The resolved
         // authority is decoded and re-escaped when it is serialized.
         if (parsed.host !== undefined && (isIP || options.scheme !== 'null')) {
-          parsed.host = reescapeHostDelimiters(unescape(parsed.host), isIP)
+          // Decode only current unreserved escapes, once. Using unescape() here
+          // decodes every escape and lets a nested escape (e.g. %252e -> %2e -> .)
+          // reparse as a live delimiter, redirecting to a different host.
+          parsed.host = reescapeHostDelimiters(normalizePercentEncoding(parsed.host, true), isIP)
         }
       }
       if (parsed.path) {
